@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
     Card,
     CardHeader,
@@ -8,74 +8,45 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Separator } from "@/components/ui/separator";
 import { Star, GitFork, Github } from "lucide-react";
 import { useNavigate } from 'react-router-dom';
-import { fetchTrendingRepos, searchRepos } from "@/api/github";
 import type { Repo } from "@/types/repo";
-const RESULTS_PER_PAGE = 9;
+import { useSearch } from '@/context/SearchContext';
+import { useDebounce } from '@/hooks/useDebounce';
 
 const ResultsPage: React.FC = () => {
     const [search, setSearch] = useState("");
-    const [repos, setRepos] = useState<Repo[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState("");
-    const [page, setPage] = useState(1);
-    const [totalCount, setTotalCount] = useState(0);
-    const [showTrending, setShowTrending] = useState(true);
+    const debouncedSearch = useDebounce(search, 400);
+    const { repos, loading, error, totalCount, page, showTrending, search: runSearch, loadTrending } = useSearch();
+    const manualTriggerRef = useRef(false);
 
     const navigate = useNavigate();
 
-    // Fetch trending repos on mount
+    // Initial trending load only once
+    useEffect(() => { loadTrending(); }, [loadTrending]);
+
+    // Auto search when debounced value changes
     useEffect(() => {
-        const fetchTrending = async () => {
-            setLoading(true);
-            setError("");
-            try {
-                const data = await fetchTrendingRepos();
-                if (data.items) {
-                    setRepos(data.items);
-                    setTotalCount(data.total_count);
-                } else {
-                    setRepos([]);
-                    setError("No trending repositories found.");
-                    setTotalCount(0);
-                }
-            } catch {
-                setError("Failed to fetch trending repositories.");
-                setRepos([]);
-                setTotalCount(0);
-            }
-            setLoading(false);
-        };
-        fetchTrending();
-    }, []);
+        if (manualTriggerRef.current) { // skip first cycle after manual click
+            manualTriggerRef.current = false;
+            return;
+        }
+        if (!debouncedSearch.trim()) {
+            // If cleared, show trending again
+            loadTrending();
+            return;
+        }
+        runSearch(debouncedSearch, 1);
+    }, [debouncedSearch, runSearch, loadTrending]);
 
     const handleSearch = async (newPage = 1) => {
         if (!search.trim()) return;
-        setLoading(true);
-        setError("");
-        setShowTrending(false);
-        try {
-            const data = await searchRepos(search, newPage);
-            if (data.items) {
-                setRepos(data.items);
-                setTotalCount(data.total_count);
-                setPage(newPage);
-            } else {
-                setRepos([]);
-                setError("No repositories found.");
-                setTotalCount(0);
-            }
-        } catch {
-            setError("Failed to fetch repositories.");
-            setRepos([]);
-            setTotalCount(0);
-        }
-        setLoading(false);
+        manualTriggerRef.current = true; // prevent immediate duplicate auto-search
+        await runSearch(search, newPage);
     };
 
+    const RESULTS_PER_PAGE = 9; // kept local; global constant not required
     const totalPages = Math.ceil(totalCount / RESULTS_PER_PAGE);
 
     // Memoized RepoCard
@@ -86,10 +57,11 @@ const ResultsPage: React.FC = () => {
             onClick={() => navigate(`/repo/${repo.owner.login}/${repo.name}`)}
         >
             <CardHeader className="flex flex-row items-center gap-3 pb-2">
-                <Avatar>
-                    <AvatarImage src={repo.owner.avatar_url} alt={repo.owner.login} />
-                    <AvatarFallback>{repo.owner.login[0]}</AvatarFallback>
-                </Avatar>
+                <img
+                    src={repo.owner.avatar_url}
+                    alt={repo.owner.login}
+                    className="w-10 h-10 rounded-full object-cover"
+                />
                 <div>
                     <CardTitle>
                         <span className="text-primary font-bold hover:underline">
@@ -171,8 +143,6 @@ const ResultsPage: React.FC = () => {
                 {totalPages > 1 && (
                     <div className="flex justify-center items-center gap-2 mt-8">
                         <Button
-                            variant="outline"
-                            size="sm"
                             disabled={page === 1 || loading}
                             onClick={() => handleSearch(page - 1)}
                         >
@@ -182,8 +152,6 @@ const ResultsPage: React.FC = () => {
                             Page {page} of {totalPages}
                         </span>
                         <Button
-                            variant="outline"
-                            size="sm"
                             disabled={page === totalPages || loading}
                             onClick={() => handleSearch(page + 1)}
                         >
