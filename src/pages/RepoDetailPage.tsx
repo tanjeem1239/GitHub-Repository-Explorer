@@ -25,9 +25,9 @@ const RepoDetailPage: React.FC = () => {
 				if (!res.ok) throw new Error("Repo not found");
 				const data = await res.json();
 				setRepo(data);
-			} catch (e) {
-				setError("Failed to fetch repository details.");
-			}
+            } catch {
+                setError("Failed to fetch repository details.");
+            }
 			setLoading(false);
 		};
 		if (owner && name) fetchRepo();
